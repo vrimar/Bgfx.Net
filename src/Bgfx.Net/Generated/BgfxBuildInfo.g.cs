@@ -5,8 +5,8 @@ namespace Bgfx.Net;
 public static class BgfxBuildInfo
 {
     /// <summary>The bgfx <c>BGFX_API_VERSION</c> the bundled native library implements.</summary>
-    public const int ApiVersion = 172;
+    public const int ApiVersion = 175;
 
     /// <summary>The pinned bgfx commit SHA.</summary>
-    public const string Revision = "225dfd041c3174b87a5674f91c93c8549448c7be";
+    public const string Revision = "332d17adc66bdcdd421412215b798ed90b86d6c3";
 }

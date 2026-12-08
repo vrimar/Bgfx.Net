@@ -729,6 +729,13 @@ namespace Bgfx.Net
 		ReadBack               = 0x0000800000000000,
 	
 		/// <summary>
+		/// Render target's contents are kept only within a render pass:
+		/// not loaded, not stored (a multisampled one is still resolved).
+		/// Its memory is not allocated where the renderer can do without it.
+		/// </summary>
+		RtTransient            = 0x0000010000000000,
+	
+		/// <summary>
 		/// Texture is shared with other device or other process.
 		/// </summary>
 		ExternalShared         = 0x0001000000000000,
@@ -1492,6 +1499,11 @@ namespace Bgfx.Net
 		Google                 = 0x1ae0,
 	
 		/// <summary>
+		/// Imagination adapter.
+		/// </summary>
+		Imagination            = 0x1010,
+	
+		/// <summary>
 		/// Intel adapter.
 		/// </summary>
 		Intel                  = 0x8086,
@@ -1505,6 +1517,11 @@ namespace Bgfx.Net
 		/// NVIDIA adapter.
 		/// </summary>
 		Nvidia                 = 0x10de,
+	
+		/// <summary>
+		/// Qualcomm adapter.
+		/// </summary>
+		Qualcomm               = 0x5143,
 	}
 
 [Flags]
@@ -2421,6 +2438,40 @@ public enum UniformFreq
 		Count
 	}
 
+public enum ColorSpace
+	{
+		/// <summary>
+		/// sRGB: BT.709 primaries, sRGB transfer function.
+		/// </summary>
+		Srgb,
+	
+		/// <summary>
+		/// Display P3: P3 primaries, D65 white point, sRGB transfer function.
+		/// </summary>
+		DisplayP3,
+	
+		/// <summary>
+		/// scRGB: BT.709 primaries, linear. 1.0 is SDR white, values above it are
+		/// brighter (HDR), values below 0.0 are colors outside of BT.709 gamut.
+		/// Needs floating point color format (`TextureFormat::RGBA16F`).
+		/// </summary>
+		ScRgb,
+	
+		/// <summary>
+		/// HDR10: BT.2020 primaries, SMPTE ST 2084 (PQ) transfer function. 1.0 is
+		/// 10000 cd/m^2. Needs at least 10-bit color format (`TextureFormat::RGB10A2`).
+		/// </summary>
+		Bt2100Pq,
+	
+		/// <summary>
+		/// HLG: BT.2020 primaries, ARIB STD-B67 (HLG) transfer function. Needs at
+		/// least 10-bit color format (`TextureFormat::RGB10A2`).
+		/// </summary>
+		Bt2100Hlg,
+	
+		Count
+	}
+
 public enum BackbufferRatio
 	{
 		/// <summary>
@@ -2750,6 +2801,7 @@ public unsafe struct Caps
 		public byte NumGPUs;
 		public fixed uint Gpu[4];
 		public Limits limits;
+		public fixed byte ColorSpace[5];
 		public fixed uint Formats[105];
 		public fixed uint Codecs[3];
 	}
@@ -2776,6 +2828,7 @@ public unsafe struct SwapChain
 		public uint Height;
 		public uint Flags;
 		public TextureFormat FormatColor;
+		public ColorSpace ColorSpace;
 		public TextureFormat FormatDepthStencil;
 		public TextureHandle Depth;
 		public byte NumBackBuffers;
