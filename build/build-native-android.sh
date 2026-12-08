@@ -93,8 +93,11 @@ if ! make -C "$PROJ_DIR" -n "config=release" bgfx-shared-lib >/dev/null 2>&1; th
     CONFIG="release64"
 fi
 
-echo "[build-native-android] make -C $PROJ_DIR config=$CONFIG bgfx-shared-lib -j$NPROC"
-make -C "$PROJ_DIR" "config=$CONFIG" bgfx-shared-lib -j"$NPROC"
+# bx::Process needs posix_spawn (API 28) and posix_spawn_file_actions_addchdir_np (API 34); bgfx never spawns one.
+MAKE_CPPFLAGS="-DBX_CONFIG_CRT_PROCESS=0"
+
+echo "[build-native-android] make -C $PROJ_DIR config=$CONFIG CPPFLAGS=$MAKE_CPPFLAGS bgfx-shared-lib -j$NPROC"
+make -C "$PROJ_DIR" "config=$CONFIG" "CPPFLAGS=$MAKE_CPPFLAGS" bgfx-shared-lib -j"$NPROC"
 
 SHARED="$BGFX/$BIN_DIR/libbgfx-shared-libRelease.so"
 if [ ! -f "$SHARED" ]; then
