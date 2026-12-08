@@ -4,6 +4,33 @@ All notable changes to this project are documented here; each version's section 
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as [RELEASING.md](RELEASING.md)
 describes.
 
+## [0.13.0] - 2026-12-08
+
+bgfx moves to API 175: swap chains can present in wide-gamut and HDR color spaces, and render targets can be transient.
+
+Breaking (binary):
+- `Caps` gains `ColorSpace` ahead of `Formats`, and `SwapChain` gains `ColorSpace` after `FormatColor`, so both change layout. The managed API is unchanged, but `Bgfx.Net` and its native library must come from the same release.
+
+New:
+- `SwapChain.ColorSpace` picks the color space the swap chain presents in: `ColorSpace.DisplayP3`, `ScRgb` (with `TextureFormat.RGBA16F`), or `Bt2100Pq` and `Bt2100Hlg` (with `TextureFormat.RGB10A2`). `Caps.ColorSpace[n]` is nonzero for each one the window can present in, and one it can't is ignored. `ColorSpace.Count`, which `InitCtor` sets, keeps the `SwapChainFlags.Hdr10` behaviour; a zeroed `SwapChain` asks for `ColorSpace.Srgb`.
+- `TextureFlags.RtTransient`: a render target whose contents live only within a render pass, never loaded or stored (a multisampled one is still resolved). Metal, Vulkan and WebGPU skip allocating its memory where they can.
+- `PciIdFlags.Imagination` and `PciIdFlags.Qualcomm`.
+
+Shader tools (Bgfx.Net.Tools):
+- Vertex shaders can write `gl_PointSize`. SPIR-V and Metal output it; other targets ignore it.
+
+bgfx changes:
+- Metal: iOS 16 no longer renders a black screen, which it did because no uniform or texture was reflected there.
+- Metal: the iOS simulator no longer aborts on packed 16-bit texture formats, which it emulates as BGRA8, and doesn't report sRGB `R8` and `RG8`.
+- Vulkan: resizing no longer crashes on a null frame buffer, a failed swap chain update or semaphore creation is reported rather than crashing, surface creation is retried after a failure, up to 16 GPUs are enumerated, and a failed allocation is not recycled.
+- Metal and Vulkan: `ClearFlags.Discard*` on a multisampled attachment resolves it without storing its samples.
+- OpenGL: OpenGL ES 3.1 is detected at runtime, a shader with a large source no longer overflows the stack, and compute bindings are clamped to the storage block limits.
+
+bgfx fixes carried on the fork:
+- Kept: all three from v0.12.0, none of them merged upstream yet.
+
+bgfx pin: 332d17adc66bdcdd421412215b798ed90b86d6c3 (bgfx.net branch: upstream 614b87a79 plus the three fixes above), BGFX_API_VERSION 175. bx moves to upstream 733a128; bimg stays at 38ceda5.
+
 ## [0.12.0] - 2026-11-25
 
 Breaking release: bgfx moves to API 172, where a view's stats are split by the kind of work submitted to it.
