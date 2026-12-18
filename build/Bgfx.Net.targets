@@ -40,7 +40,7 @@
     <NativeReference Include="$(MSBuildThisFileDirectory)ios/$(RuntimeIdentifier)/libbgfx.a">
       <Kind>Static</Kind>
       <IsCxx>true</IsCxx>
-      <Frameworks>CoreMedia CoreVideo Foundation Metal QuartzCore UIKit VideoToolbox</Frameworks>
+      <Frameworks>CoreGraphics CoreMedia CoreVideo Foundation Metal QuartzCore UIKit VideoToolbox</Frameworks>
     </NativeReference>
     <DirectPInvoke Include="bgfx" />
   </ItemGroup>
