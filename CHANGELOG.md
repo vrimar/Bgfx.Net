@@ -4,7 +4,7 @@ All notable changes to this project are documented here; each version's section 
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as [RELEASING.md](RELEASING.md)
 describes.
 
-## [0.14.0] - Unreleased
+## [0.14.0] - 2026-12-18
 
 A new API, generated from `bgfx.idl`, in which safe C# cannot corrupt bgfx's memory and nothing allocates after `Init`. Every caller needs updating. bgfx moves to API 178, which adds transient textures and frame buffers, reports GPU memory by kind of resource and decodes VP9.
 
