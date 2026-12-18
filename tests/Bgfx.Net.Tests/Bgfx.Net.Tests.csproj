@@ -2,9 +2,11 @@
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <RootNamespace>Bgfx.Net.Tests</RootNamespace>
+    <RootNamespace>BgfxNet.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
+    <TieredCompilation>false</TieredCompilation>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NativeArtifactsDir Condition="'$(NativeArtifactsDir)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\native\</NativeArtifactsDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +18,17 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bgfx.Net\Bgfx.Net.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <_BgfxHostNative Condition="$([MSBuild]::IsOSPlatform('Windows'))">bgfx.dll</_BgfxHostNative>
+    <_BgfxHostNative Condition="$([MSBuild]::IsOSPlatform('OSX'))">libbgfx.dylib</_BgfxHostNative>
+    <_BgfxHostNative Condition="'$(_BgfxHostNative)' == ''">libbgfx.so</_BgfxHostNative>
+    <_BgfxHostNativePath>$(NativeArtifactsDir)$(NETCoreSdkPortableRuntimeIdentifier)\$(_BgfxHostNative)</_BgfxHostNativePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(_BgfxHostNativePath)" Link="$(_BgfxHostNative)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(_BgfxHostNativePath)')" />
   </ItemGroup>
 
 </Project>

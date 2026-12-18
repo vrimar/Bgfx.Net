@@ -75,12 +75,12 @@ ship one file covering more than one license; every family found in that file is
 | dear-imgui | bgfx | MIT | external/bgfx/3rdparty/dear-imgui/LICENSE.txt |
 | directx-headers | bgfx | MIT | external/bgfx/3rdparty/directx-headers/LICENSE |
 | glslang | bgfx | Apache-2.0, GPL, MIT, BSD-3-Clause | external/bgfx/3rdparty/glslang/LICENSE.txt |
-| h264 | bgfx | unclassified | source headers |
 | iconfontheaders | bgfx | MIT | external/bgfx/3rdparty/iconfontheaders/LICENSE |
 | khronos | bgfx | Apache-2.0, MIT | source headers |
 | l-smash | bgfx | ISC | external/bgfx/3rdparty/l-smash/LICENSE |
 | meshoptimizer | bgfx | MIT | external/bgfx/3rdparty/meshoptimizer/LICENSE.md |
 | metal-cpp | bgfx | Apache-2.0 | external/bgfx/3rdparty/metal-cpp/LICENSE.txt |
+| mini_video | bgfx | unclassified | source headers |
 | native_app_glue | bgfx | Apache-2.0 | external/bgfx/3rdparty/native_app_glue/LICENSE |
 | renderdoc | bgfx | MIT | source headers |
 | sdf | bgfx | MIT | external/bgfx/3rdparty/sdf/LICENSE.txt |

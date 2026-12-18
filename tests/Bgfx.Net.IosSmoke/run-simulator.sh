@@ -53,5 +53,5 @@ if [ ! -f "$RESULT" ]; then
     exit 1
 fi
 cat "$RESULT"
-grep -qx "noop=ok renderer=Noop" "$RESULT"
-grep -qx "metal=ok renderer=Metal" "$RESULT"
+grep -qx "noop=ok renderer=Noop readback=skipped" "$RESULT"
+grep -qx "metal=ok renderer=Metal readback=303080ff" "$RESULT"

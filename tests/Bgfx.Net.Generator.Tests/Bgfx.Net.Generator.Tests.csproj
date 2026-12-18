@@ -13,7 +13,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Bgfx.Net.Generator\Bgfx.Net.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
+    <ProjectReference Include="..\..\src\Bgfx.Net.Generator\Bgfx.Net.Generator.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\src\Bgfx.Net\Generated\bgfx.idl.json" Link="bgfx.idl.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -6,6 +6,17 @@ BGFX="$REPO/external/bgfx"
 BRANCH="bgfx.net"
 UPSTREAM_URL="https://github.com/bkaradzic/bgfx.git"
 
+if [ "${1:-}" = "--push" ]; then
+    if [ "$(git -C "$BGFX" rev-parse --abbrev-ref HEAD)" != "$BRANCH" ]; then
+        echo "external/bgfx is not on $BRANCH; run without --push first." >&2
+        exit 1
+    fi
+
+    git -C "$BGFX" push -q --force-with-lease origin "$BRANCH"
+    echo "[sync-bgfx-fork] pushed $BRANCH at $(git -C "$BGFX" rev-parse --short HEAD); now bump the submodule pointer."
+    exit 0
+fi
+
 if ! git -C "$BGFX" remote get-url upstream >/dev/null 2>&1; then
     git -C "$BGFX" remote add upstream "$UPSTREAM_URL"
 fi
@@ -26,5 +37,4 @@ git -C "$BGFX" rebase -q upstream/master
 echo "[sync-bgfx-fork] carried on top of upstream master:"
 git -C "$BGFX" log --oneline "upstream/master..$BRANCH"
 
-git -C "$BGFX" push -q --force-with-lease origin "$BRANCH"
-echo "[sync-bgfx-fork] $BRANCH is at $(git -C "$BGFX" rev-parse --short HEAD); now bump the submodule pointer."
+echo "[sync-bgfx-fork] $BRANCH is at $(git -C "$BGFX" rev-parse --short HEAD); build and test it, then run with --push."

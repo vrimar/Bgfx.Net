@@ -35,19 +35,13 @@ if [ ! -d /Applications/Xcode.app ]; then
     exit 1
 fi
 
-GENIE="$BX/tools/bin/darwin/genie"
-if [ ! -x "$GENIE" ]; then
-    echo "genie not found or not executable at $GENIE" >&2
-    exit 1
-fi
-
 NPROC="$(sysctl -n hw.ncpu)"
 PROJ_DIR=".build/projects/gmake-$GCC"
 BIN_DIR=".build/$GCC/bin"
 
 cd "$BGFX"
-echo "[build-native-ios] genie --gcc=$GCC gmake"
-"$GENIE" --gcc="$GCC" gmake
+echo "[build-native-ios] genie --file=$REPO/build/genie.lua --gcc=$GCC gmake"
+"$REPO/build/genie.sh" --file="$REPO/build/genie.lua" --gcc="$GCC" gmake
 
 sed -i '' 's/-fembed-bitcode//g' "$PROJ_DIR"/*.make
 
@@ -65,11 +59,7 @@ if [ "$PLATFORMS" != "$PLATFORM " ]; then
     exit 1
 fi
 
-# No -q: grep must drain nm, or SIGPIPE under pipefail fails the build.
-if ! nm -m "$OUT" 2>/dev/null | grep -E ' _bgfx_init$' >/dev/null; then
-    echo "libbgfx.a does not define bgfx_init" >&2
-    exit 1
-fi
+nm -U "$OUT" | "$REPO/build/build-native-check-exports.sh" libbgfx.a
 
 echo "[build-native-ios] platform and symbol checks OK — $RID staged."
 ls -la "$NATIVE_OUT"

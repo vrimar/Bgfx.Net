@@ -1,7 +1,7 @@
 using Foundation;
 using UIKit;
 
-namespace Bgfx.Net.IosSmoke;
+namespace BgfxNet.IosSmoke;
 
 [Register("AppDelegate")]
 public sealed class AppDelegate : UIApplicationDelegate

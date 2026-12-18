@@ -9,6 +9,11 @@
         <BgfxShader Include="shaders/fs_*.sc" Type="fragment" Platform="windows" Profile="s_5_0" Out="$(OutDir)shaders\%(Filename).bin" />
       </ItemGroup>
 
+    Each Out is copied to the build and publish output at its path relative to $(OutDir), else relative to
+    $(IntermediateOutputPath), else relative to the project, else under its file name; set Link metadata to place
+    it elsewhere. Two outputs that would land on one path fail the build. A change to varying.def.sc beside the
+    shader, or to a file it includes, recompiles every shader.
+
     Caveats:
       - HLSL/DXBC compilation runs Microsoft's d3dcompiler_47.dll: natively on a Windows host,
         and under Wine (wine on PATH) on a linux-x64 host, where the package ships it.
@@ -35,24 +40,113 @@
     <BgfxGeometryC Condition="'$(BgfxGeometryC)' == ''">$(_BgfxNetToolsRoot)geometryc\geometryc</BgfxGeometryC>
   </PropertyGroup>
 
+  <Target Name="_BgfxCollectShaderInputs" Condition="'@(BgfxShader)' != ''">
+    <ItemGroup>
+      <_BgfxShaderBuild Include="@(BgfxShader)" KeepDuplicates="false" />
+      <_BgfxShaderBuild>
+        <_Intermediate>$(IntermediateOutputPath)bgfx/$([MSBuild]::StableStringHash($([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '%(_BgfxShaderBuild.Out)').ToLowerInvariant()))).bin</_Intermediate>
+      </_BgfxShaderBuild>
+      <_BgfxShaderVaryingDef Include="@(BgfxShader->'%(RootDir)%(Directory)varying.def.sc')" />
+      <_BgfxShaderInput Include="@(_BgfxShaderVaryingDef)" Condition="Exists('%(FullPath)')" />
+      <_BgfxShaderDepFile Include="@(_BgfxShaderBuild->'%(_Intermediate).d')" />
+      <_BgfxShaderOutKey Include="@(_BgfxShaderBuild->'%(_Intermediate)')" />
+    </ItemGroup>
+
+    <RemoveDuplicates Inputs="@(_BgfxShaderOutKey)">
+      <Output TaskParameter="HadAnyDuplicates" PropertyName="_BgfxShaderOutClash" />
+    </RemoveDuplicates>
+
+    <Error Code="BGFXNET104" Text="Two BgfxShader items compile to the same Out path (@(_BgfxShaderBuild->'%(Out)', ', ')); give each its own Out." Condition="'$(_BgfxShaderOutClash)' == 'true'" />
+
+    <ReadLinesFromFile File="%(_BgfxShaderDepFile.Identity)" Condition="Exists('%(_BgfxShaderDepFile.Identity)')">
+      <Output TaskParameter="Lines" ItemName="_BgfxShaderDepLine" />
+    </ReadLinesFromFile>
+
+    <ItemGroup>
+      <_BgfxShaderDepPath Include="$([System.String]::Copy('%(_BgfxShaderDepLine.Identity)').Trim().TrimEnd('\').TrimEnd('/').Trim())" />
+      <_BgfxShaderInput Include="@(_BgfxShaderDepPath)" Condition="!$([System.String]::Copy('%(_BgfxShaderDepPath.Identity)').EndsWith(':'))" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="BgfxCompileShaders"
           BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="_BgfxCollectShaderInputs"
           Condition="'@(BgfxShader)' != ''"
-          Inputs="@(BgfxShader)"
-          Outputs="@(BgfxShader->'%(Out)')">
+          Inputs="%(_BgfxShaderBuild.FullPath);@(_BgfxShaderInput);$(BgfxShaderC);$(MSBuildAllProjects)"
+          Outputs="%(_BgfxShaderBuild.Out);%(_BgfxShaderBuild._Intermediate)">
 
     <Error Code="BGFXNET100" Text="shaderc not found at $(BgfxShaderC). Set BgfxShaderC or ensure Bgfx.Net.Tools is restored for host RID '$(_BgfxNetToolsHostRid)'." Condition="!Exists('$(BgfxShaderC)')" />
 
-    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('%(BgfxShader.Out)'))" />
+    <PropertyGroup>
+      <_BgfxShaderSource>%(_BgfxShaderBuild.FullPath)</_BgfxShaderSource>
+      <_BgfxShaderIntermediate>%(_BgfxShaderBuild._Intermediate)</_BgfxShaderIntermediate>
+    </PropertyGroup>
+
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_BgfxShaderIntermediate)'))" />
+
+    <ItemGroup>
+      <_BgfxShadercOutput Remove="@(_BgfxShadercOutput)" />
+    </ItemGroup>
 
     <!-- Wine 11.10+ otherwise loads its own vkd3d d3dcompiler_47 in place of the shipped one. -->
     <!-- On Windows a trailing backslash before the closing quote escapes it, so -i swallows the quote. -->
-    <Exec Command="&quot;$(BgfxShaderC)&quot; -f &quot;%(BgfxShader.FullPath)&quot; -o &quot;%(BgfxShader.Out)&quot; --type %(BgfxShader.Type) --platform %(BgfxShader.Platform) -p %(BgfxShader.Profile) -i &quot;$(BgfxShaderIncludePath.TrimEnd('\'))&quot;"
+    <Exec Command="&quot;$(BgfxShaderC)&quot; -f &quot;$(_BgfxShaderSource)&quot; -o &quot;$(_BgfxShaderIntermediate)&quot; --type %(_BgfxShaderBuild.Type) --platform %(_BgfxShaderBuild.Platform) -p %(_BgfxShaderBuild.Profile) -i &quot;$(BgfxShaderIncludePath.TrimEnd('\'))&quot; --depends"
           EnvironmentVariables="WINEDLLOVERRIDES=d3dcompiler_47=n"
-          ConsoleToMSBuild="true" />
+          IgnoreExitCode="true"
+          IgnoreStandardErrorWarningFormat="true"
+          ConsoleToMSBuild="true">
+      <Output TaskParameter="ExitCode" PropertyName="_BgfxShadercExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_BgfxShadercOutput" />
+    </Exec>
+
+    <Error Code="BGFXNET101" File="$(_BgfxShaderSource)" Text="shaderc failed (exit code $(_BgfxShadercExitCode)):%0A@(_BgfxShadercOutput, '%0A')" Condition="'$(_BgfxShadercExitCode)' != '0'" />
+
+    <Warning Code="BGFXNET103" File="$(_BgfxShaderSource)" Text="%(_BgfxShadercOutput.Identity)" Condition="$([System.String]::Copy('%(_BgfxShadercOutput.Identity)').ToLowerInvariant().Contains('warning')) or $([System.String]::Copy('%(_BgfxShadercOutput.Identity)').ToLowerInvariant().Contains('error'))" />
+
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('%(_BgfxShaderBuild.Out)'))" />
+    <Copy SourceFiles="$(_BgfxShaderIntermediate)"
+          DestinationFiles="%(_BgfxShaderBuild.Out)"
+          Retries="$(CopyRetryCount)"
+          RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)" />
+  </Target>
+
+  <Target Name="_BgfxAddShaderOutputs" AfterTargets="BgfxCompileShaders" Condition="'@(BgfxShader)' != ''">
+    <PropertyGroup>
+      <_BgfxShaderOutDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)'))</_BgfxShaderOutDir>
+      <_BgfxShaderObjDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))</_BgfxShaderObjDir>
+    </PropertyGroup>
 
     <ItemGroup>
-      <Content Include="%(BgfxShader.Out)" CopyToOutputDirectory="PreserveNewest" />
+      <_BgfxShaderOutput Include="@(_BgfxShaderBuild->'%(Out)')" />
+      <_BgfxShaderOutput>
+        <_OutDirPath>$([MSBuild]::MakeRelative('$(_BgfxShaderOutDir)', '%(_BgfxShaderOutput.FullPath)'))</_OutDirPath>
+        <_ObjDirPath>$([MSBuild]::MakeRelative('$(_BgfxShaderObjDir)', '%(_BgfxShaderOutput.FullPath)'))</_ObjDirPath>
+        <_ProjectPath>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(_BgfxShaderOutput.FullPath)'))</_ProjectPath>
+      </_BgfxShaderOutput>
+      <_BgfxShaderOutput Condition="'%(_BgfxShaderOutput.Link)' == '' and !$([System.IO.Path]::IsPathRooted('%(_BgfxShaderOutput._OutDirPath)')) and !$([System.String]::Copy('%(_BgfxShaderOutput._OutDirPath)').StartsWith('..'))">
+        <Link>%(_BgfxShaderOutput._OutDirPath)</Link>
+      </_BgfxShaderOutput>
+      <_BgfxShaderOutput Condition="'%(_BgfxShaderOutput.Link)' == '' and !$([System.IO.Path]::IsPathRooted('%(_BgfxShaderOutput._ObjDirPath)')) and !$([System.String]::Copy('%(_BgfxShaderOutput._ObjDirPath)').StartsWith('..'))">
+        <Link>%(_BgfxShaderOutput._ObjDirPath)</Link>
+      </_BgfxShaderOutput>
+      <_BgfxShaderOutput Condition="'%(_BgfxShaderOutput.Link)' == '' and !$([System.IO.Path]::IsPathRooted('%(_BgfxShaderOutput._ProjectPath)')) and !$([System.String]::Copy('%(_BgfxShaderOutput._ProjectPath)').StartsWith('..'))">
+        <Link>%(_BgfxShaderOutput._ProjectPath)</Link>
+      </_BgfxShaderOutput>
+      <_BgfxShaderOutput Condition="'%(_BgfxShaderOutput.Link)' == ''">
+        <Link>%(_BgfxShaderOutput.Filename)%(_BgfxShaderOutput.Extension)</Link>
+      </_BgfxShaderOutput>
+      <_BgfxShaderLink Include="@(_BgfxShaderOutput->'%(Link)'->Replace('\', '/'))" />
+    </ItemGroup>
+
+    <RemoveDuplicates Inputs="@(_BgfxShaderLink)">
+      <Output TaskParameter="HadAnyDuplicates" PropertyName="_BgfxShaderLinkClash" />
+    </RemoveDuplicates>
+
+    <Error Code="BGFXNET102" Text="Two BgfxShader outputs copy to the same path in the build output (@(_BgfxShaderLink, ', ')); give one of them Link metadata." Condition="'$(_BgfxShaderLinkClash)' == 'true'" />
+
+    <ItemGroup>
+      <Content Include="@(_BgfxShaderOutput)" CopyToOutputDirectory="PreserveNewest" />
+      <FileWrites Include="@(_BgfxShaderBuild->'%(Out)');@(_BgfxShaderBuild->'%(_Intermediate)');@(_BgfxShaderDepFile)" />
     </ItemGroup>
   </Target>
 

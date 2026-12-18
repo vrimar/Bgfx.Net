@@ -1,16 +1,14 @@
 using System.Runtime.InteropServices;
-using Bgfx.Net;
+using BgfxNet;
 using Silk.NET.SDL;
-using BgfxApi = Bgfx.Net.Bgfx;
 
 // Minimal SDL2 + bgfx integration sample.
 //
 // Opens an OS window via SDL2, hands its native handle to bgfx, and runs a
 // clear-color frame loop until the window is closed. Defaults to bgfx's
-// auto-selected renderer (D3D11 on Windows, Metal on macOS, OpenGL on Linux);
-// pass `--renderer <name>` to force one — e.g. Noop, Vulkan, OpenGL,
-// Direct3D11, Direct3D12, Metal. Pass `--frames N` to exit automatically
-// after N frames (useful for smoke runs in CI).
+// auto-selected renderer; pass `--renderer <name>` to force one — e.g. Noop,
+// Vulkan, OpenGL, Direct3D11, Direct3D12, Metal. Pass `--frames N` to exit
+// automatically after N frames (useful for smoke runs in CI).
 
 const ushort Width = 1280;
 const ushort Height = 720;
@@ -34,9 +32,12 @@ static unsafe int RunUnsafe(Sdl sdl, RendererType? rendererOverride, int maxFram
     {
         window = sdl.CreateWindow(
             titlePtr,
-            Sdl.WindowposCentered, Sdl.WindowposCentered,
-            Width, Height,
-            (uint)(WindowFlags.Shown | WindowFlags.Resizable));
+            Sdl.WindowposCentered,
+            Sdl.WindowposCentered,
+            Width,
+            Height,
+            (uint)(WindowFlags.Shown | WindowFlags.Resizable)
+        );
     }
     if (window is null)
     {
@@ -46,26 +47,23 @@ static unsafe int RunUnsafe(Sdl sdl, RendererType? rendererOverride, int maxFram
 
     try
     {
-        var init = default(Init);
-        BgfxApi.InitCtor(&init);
-        if (rendererOverride is { } t) init.Type = t;
+        var init = new Init();
+        if (rendererOverride is { } t)
+            init.Type = t;
         FillNativeHandles(sdl, window, ref init);
         init.SwapChain.Width = Width;
         init.SwapChain.Height = Height;
-        init.Reset = (uint)ResetFlags.Vsync;
+        init.Reset = ResetFlags.Vsync;
 
-        if (!BgfxApi.Init(&init))
-        {
-            throw new InvalidOperationException("bgfx_init failed");
-        }
+        Bgfx.Init(init);
 
         try
         {
-            Console.WriteLine($"bgfx renderer: {BgfxApi.GetRendererType()}");
+            Console.WriteLine($"bgfx renderer: {Bgfx.GetRendererType()}");
 
-            BgfxApi.SetDebug((uint)DebugFlags.Text, new FrameBufferHandle(ushort.MaxValue), 0);
-            BgfxApi.SetViewClear(0, (ushort)(ClearFlags.Color | ClearFlags.Depth), 0x303080ff, 1.0f, 0);
-            BgfxApi.SetViewRect(0, 0, 0, Width, Height, 0.0f, 1.0f);
+            Bgfx.SetDebug(DebugFlags.Text);
+            Bgfx.SetViewClear(0, ClearFlags.Color | ClearFlags.Depth, 0x303080ff, 1.0f, 0);
+            Bgfx.SetViewRect(0, 0, 0, Width, Height, 0.0f, 1.0f);
 
             var frames = 0;
             var running = true;
@@ -81,33 +79,40 @@ static unsafe int RunUnsafe(Sdl sdl, RendererType? rendererOverride, int maxFram
                     {
                         running = false;
                     }
-                    else if ((EventType)ev.Type == EventType.Windowevent
-                             && (WindowEventID)ev.Window.Event == WindowEventID.SizeChanged)
+                    else if (
+                        (EventType)ev.Type == EventType.Windowevent
+                        && (WindowEventID)ev.Window.Event == WindowEventID.SizeChanged
+                    )
                     {
                         currentW = (uint)ev.Window.Data1;
                         currentH = (uint)ev.Window.Data2;
-                        // default(SwapChain) is not neutral; InitCtor's values are.
-                        var swapChain = init.SwapChain;
-                        swapChain.Width = currentW;
-                        swapChain.Height = currentH;
-                        BgfxApi.Reset((uint)ResetFlags.Vsync, &swapChain);
-                        BgfxApi.SetViewRect(0, 0, 0, (ushort)currentW, (ushort)currentH, 0.0f, 1.0f);
+                        Bgfx.Reset(
+                            init.Reset,
+                            new SwapChain { Width = currentW, Height = currentH }
+                        );
+                        Bgfx.SetViewRect(0, 0, 0, (ushort)currentW, (ushort)currentH, 0.0f, 1.0f);
                     }
                 }
 
-                BgfxApi.Touch(0);
-                BgfxApi.DbgTextClear(0, false);
-                BgfxApi.DbgTextPrint(1, 1, 0x4f, "Bgfx.Net + SDL2 sample");
-                BgfxApi.DbgTextPrint(1, 2, 0x6f, $"Renderer: {BgfxApi.GetRendererType()}  ({currentW}x{currentH})");
-                BgfxApi.Frame(0);
+                Bgfx.Touch(0);
+                Bgfx.DbgTextClear(0, false);
+                Bgfx.DbgTextPrintf(1, 1, 0x4f, "Bgfx.Net + SDL2 sample");
+                Bgfx.DbgTextPrintf(
+                    1,
+                    2,
+                    0x6f,
+                    $"Renderer: {Bgfx.GetRendererType()}  ({currentW}x{currentH})"
+                );
+                Bgfx.Frame();
 
                 frames++;
-                if (maxFrames > 0 && frames >= maxFrames) running = false;
+                if (maxFrames > 0 && frames >= maxFrames)
+                    running = false;
             }
         }
         finally
         {
-            BgfxApi.Shutdown();
+            Bgfx.Shutdown();
         }
     }
     finally
@@ -127,7 +132,8 @@ static (RendererType? Renderer, int MaxFrames) ParseArgs(string[] args)
     {
         switch (args[i])
         {
-            case "--renderer" or "-r" when Enum.TryParse<RendererType>(args[i + 1], ignoreCase: true, out var r):
+            case "--renderer"
+            or "-r" when Enum.TryParse<RendererType>(args[i + 1], ignoreCase: true, out var r):
                 renderer = r;
                 break;
             case "--frames" or "-f" when int.TryParse(args[i + 1], out var n) && n > 0:
@@ -149,11 +155,11 @@ static unsafe void FillNativeHandles(Sdl sdl, Window* window, ref Init init)
 
     if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
     {
-        init.SwapChain.Nwh = (void*)info.Info.Win.Hwnd;
+        init.SwapChain.Nwh = info.Info.Win.Hwnd;
     }
     else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
     {
-        init.SwapChain.Nwh = (void*)info.Info.Cocoa.Window;
+        init.SwapChain.Nwh = (nint)info.Info.Cocoa.Window;
     }
     else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
     {
@@ -161,14 +167,14 @@ static unsafe void FillNativeHandles(Sdl sdl, Window* window, ref Init init)
         // backend it actually used via info.Subsystem.
         if (info.Subsystem == SysWMType.Wayland)
         {
-            init.SwapChain.Ndt = (void*)info.Info.Wayland.Display;
-            init.SwapChain.Nwh = (void*)info.Info.Wayland.Surface;
+            init.SwapChain.Ndt = (nint)info.Info.Wayland.Display;
+            init.SwapChain.Nwh = (nint)info.Info.Wayland.Surface;
             init.PlatformData.Type = NativeWindowHandleType.Wayland;
         }
         else
         {
-            init.SwapChain.Ndt = (void*)info.Info.X11.Display;
-            init.SwapChain.Nwh = (void*)info.Info.X11.Window;
+            init.SwapChain.Ndt = (nint)info.Info.X11.Display;
+            init.SwapChain.Nwh = (nint)info.Info.X11.Window;
             init.PlatformData.Type = NativeWindowHandleType.Default;
         }
     }

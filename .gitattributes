@@ -14,8 +14,9 @@
 *.sh       text eol=lf
 
 # Generated files — collapse in GitHub PR view
-src/Bgfx.Net/Generated/bgfx.raw.cs linguist-generated=true
-src/Bgfx.Net/Generated/bgfx.g.cs   linguist-generated=true
+src/Bgfx.Net/Generated/*.g.cs                linguist-generated=true
+src/Bgfx.Net/Generated/bgfx.idl.json         linguist-generated=true
+src/Bgfx.Net/Native/bgfx_net_layout.g.h      linguist-generated=true
 
 # Binary
 *.dll      binary

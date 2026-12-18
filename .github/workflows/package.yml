@@ -70,6 +70,9 @@ jobs:
 
   ci:
     needs: version
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci-pr.yml
 
   build-native:
@@ -124,28 +127,7 @@ jobs:
               rid="${src#artifacts/tools/bgfx-tools-}"
               mv "$src" "artifacts/tools/$rid"
           done
-          # RID-agnostic shader headers — staged directly from the submodule since
-          # per-RID artifact uploads only carry the RID-specific binaries.
-          mkdir -p artifacts/tools/include
-          cp -f external/bgfx/src/bgfx_shader.sh           artifacts/tools/include/
-          cp -f external/bgfx/src/bgfx_compute.sh          artifacts/tools/include/
-          cp -f external/bgfx/examples/common/common.sh    artifacts/tools/include/
-          cp -f external/bgfx/examples/common/shaderlib.sh artifacts/tools/include/
           find artifacts -type f
-
-      - name: Sync bindings and regenerate (for reproducibility)
-        run: |
-          bash build/sync-bindings.sh
-          bash build/run-generator.sh
-
-      - name: Verify generated files and bgfx pin are in sync with submodule
-        run: |
-          paths='src/Bgfx.Net/Generated/bgfx.g.cs src/Bgfx.Net/Generated/bgfx.raw.cs src/Bgfx.Net/Generated/BgfxBuildInfo.g.cs src/Bgfx.Net/AssemblyInfo.cs'
-          if ! git diff --exit-code -- $paths; then
-            echo "::error::Generated bindings or bgfx pin out of sync with submodule. Run sync-bindings.sh + run-generator.sh locally and commit."
-            git --no-pager diff -- $paths | head -100
-            exit 1
-          fi
 
       - name: Build and pack
         env:

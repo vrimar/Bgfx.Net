@@ -1,44 +1,77 @@
-namespace Bgfx.Net.Generator;
+using Bgfx.Net.Generator;
+using Bgfx.Net.Generator.Emit;
+using Bgfx.Net.Generator.Idl;
+using Bgfx.Net.Generator.Shape;
 
-internal static class Program
+if (args.Length != 2)
 {
-    private static int Main(string[] args)
+    Console.Error.WriteLine("Usage: Bgfx.Net.Generator <bgfx.idl.json> <src/Bgfx.Net>");
+    return 1;
+}
+
+try
+{
+    var outputs = Generator.Run(File.ReadAllText(args[0]));
+    var written = new HashSet<string>();
+    foreach (var (path, text) in outputs)
     {
-        if (args.Length < 3)
+        var full = Path.GetFullPath(Path.Combine(args[1], path));
+        written.Add(full);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        if (!File.Exists(full) || File.ReadAllText(full) != text)
         {
-            Console.Error.WriteLine("Usage: Bgfx.Net.Generator <input bgfx.raw.cs> <output bgfx.g.cs> <c99 bgfx.h>");
-            return 1;
+            File.WriteAllText(full, text);
+            Console.WriteLine($"[Bgfx.Net.Generator] Wrote {path}");
         }
+    }
 
-        var input = args[0];
-        var output = args[1];
-        var header = args[2];
-
-        if (!File.Exists(input))
+    foreach (var dir in written.Select(Path.GetDirectoryName).Distinct())
+    {
+        foreach (
+            var stale in Directory.EnumerateFiles(dir!, "*.g.*").Where(f => !written.Contains(f))
+        )
         {
-            Console.Error.WriteLine($"Input file not found: {input}");
-            return 1;
+            if (File.ReadLines(stale).Skip(1).FirstOrDefault() == Header.Marker)
+            {
+                File.Delete(stale);
+                Console.WriteLine(
+                    $"[Bgfx.Net.Generator] Removed {Path.GetRelativePath(args[1], stale)}"
+                );
+            }
         }
+    }
 
-        if (!File.Exists(header))
+    return 0;
+}
+catch (GeneratorException e)
+{
+    Console.Error.WriteLine($"[Bgfx.Net.Generator] {e.Message}");
+    return 1;
+}
+
+namespace Bgfx.Net.Generator
+{
+    internal static class Generator
+    {
+        public static IReadOnlyList<(string Path, string Text)> Run(string idlJson)
         {
-            Console.Error.WriteLine($"C99 header not found: {header}");
-            return 1;
+            var model = IdlLoader.Load(idlJson);
+            var rows = new OverrideRows(model);
+            OverridesCheck.Entries(model);
+            var catalog = new Catalog(model);
+            OverridesCheck.Run(catalog, rows);
+            var surface = new Surface(catalog, rows);
+            OverloadLint.Check(surface.Methods);
+            var (layout, layoutHeader) = LayoutEmitter.Emit(catalog);
+            return
+            [
+                ("Generated/Types.g.cs", TypesEmitter.Emit(catalog)),
+                ("Generated/Native.g.cs", NativeEmitter.Emit(catalog, rows)),
+                ("Generated/Handles.g.cs", HandlesEmitter.Emit(catalog)),
+                ("Generated/Api.g.cs", ApiEmitter.Emit(catalog, surface.Methods)),
+                ("Generated/Layout.g.cs", layout),
+                ("Native/bgfx_net_layout.g.h", layoutHeader),
+            ];
         }
-
-        var source = File.ReadAllText(input);
-        var rewritten = BindingRewriter.Rewrite(source, C99Facts.Parse(File.ReadAllText(header)));
-
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-
-        if (File.Exists(output) && File.ReadAllText(output) == rewritten)
-        {
-            Console.WriteLine($"[Bgfx.Net.Generator] {output} is up-to-date.");
-            return 0;
-        }
-
-        File.WriteAllText(output, rewritten);
-        Console.WriteLine($"[Bgfx.Net.Generator] Wrote {output} ({rewritten.Length:N0} chars).");
-        return 0;
     }
 }

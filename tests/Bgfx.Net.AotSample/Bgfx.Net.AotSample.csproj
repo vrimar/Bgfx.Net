@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bgfx.Net\Bgfx.Net.csproj" />
+    <TrimmerRootAssembly Include="Bgfx.Net" />
   </ItemGroup>
 
 </Project>

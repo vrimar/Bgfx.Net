@@ -23,12 +23,10 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
-  <!-- Surface the bundled bgfx API version on the gallery page. defines.h in the
-       submodule is the single source of truth; BgfxBuildInfo exposes it in code. -->
   <PropertyGroup>
-    <BgfxDefinesPath>$(MSBuildThisFileDirectory)external\bgfx\include\bgfx\defines.h</BgfxDefinesPath>
-    <_BgfxDefinesText Condition="Exists('$(BgfxDefinesPath)')">$([System.IO.File]::ReadAllText('$(BgfxDefinesPath)'))</_BgfxDefinesText>
-    <BgfxApiVersion Condition="'$(_BgfxDefinesText)' != ''">$([System.Text.RegularExpressions.Regex]::Match($(_BgfxDefinesText), 'BGFX_API_VERSION\s+UINT32_C\((\d+)\)').Groups[1].Value)</BgfxApiVersion>
+    <BgfxBuildInfoPath>$(MSBuildThisFileDirectory)src\Bgfx.Net\Generated\BgfxBuildInfo.g.cs</BgfxBuildInfoPath>
+    <_BgfxBuildInfoText Condition="Exists('$(BgfxBuildInfoPath)')">$([System.IO.File]::ReadAllText('$(BgfxBuildInfoPath)'))</_BgfxBuildInfoText>
+    <BgfxApiVersion Condition="'$(_BgfxBuildInfoText)' != ''">$([System.Text.RegularExpressions.Regex]::Match($(_BgfxBuildInfoText), 'ApiVersion = (\d+);').Groups[1].Value)</BgfxApiVersion>
     <PackageReleaseNotes Condition="'$(PackageReleaseNotes)' == '' and '$(BgfxApiVersion)' != ''">Bundles bgfx API v$(BgfxApiVersion). Exact upstream commit recorded in assembly metadata (BgfxRevision).</PackageReleaseNotes>
   </PropertyGroup>
 

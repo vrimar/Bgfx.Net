@@ -17,7 +17,7 @@ The wrapper owns all three version components:
 |---|---|
 | Breaking managed API change (rename/remove/signature) | **MAJOR** |
 | Binary-incompatible bgfx upgrade (ABI break), even if the managed API is unchanged | **MAJOR** |
-| New binding feature — extension method, Span overload, helper | **MINOR** |
+| New binding feature — an overload, a helper, a newly exposed bgfx function | **MINOR** |
 | Non-breaking bgfx upgrade bundled with no managed API change | **MINOR** |
 | Bug fix, no API change | **PATCH** |
 
@@ -38,10 +38,11 @@ Every release ships against exactly one bgfx commit. The pin is captured
 **automatically** by `build/sync-bindings.sh` from the submodule — no manual
 `defines.h` lookup — and surfaced three ways:
 
-- `AssemblyMetadata("BgfxRevision", "<sha>")` and `AssemblyMetadata("BgfxApiVersion", "<n>")`
-  in [src/Bgfx.Net/AssemblyInfo.cs](src/Bgfx.Net/AssemblyInfo.cs).
-- Public constants `Bgfx.Net.BgfxBuildInfo.Revision` / `.ApiVersion` (AOT-friendly,
-  no reflection) in the generated `BgfxBuildInfo.g.cs`.
+- Public read-only fields `BgfxNet.BgfxBuildInfo.Revision` / `.ApiVersion` (AOT-friendly,
+  no reflection) in the generated `BgfxBuildInfo.g.cs`. They are fields, not constants, so a
+  new pin changes no line of the public API.
+- `AssemblyMetadata("BgfxRevision", "<sha>")` and `AssemblyMetadata("BgfxApiVersion", "<n>")`,
+  written beside those fields from the same values.
 - The package's `<PackageReleaseNotes>`, auto-filled from `BGFX_API_VERSION` at pack
   time, so the gallery page always states the bundled API version.
 
@@ -63,10 +64,10 @@ NuGet.org with `--skip-duplicate`, and creates the GitHub Release.
   key to store or rotate.
 - `CHANGELOG.md` has a `## [x.y.z] - YYYY-MM-DD` section for the version, on `main`.
 - `main` is green on CI.
-- Generated bindings (`src/Bgfx.Net/Generated/bgfx.g.cs`, `bgfx.raw.cs`) are
-  committed and in sync with the submodule. The workflow fails the build if
-  they've drifted — re-run `build/sync-bindings.sh` + `build/run-generator.sh`
-  and commit if so.
+- Generated bindings (`src/Bgfx.Net/Generated/bgfx.idl.json`, `*.g.cs` and
+  `src/Bgfx.Net/Native/bgfx_net_layout.g.h`) are committed and in sync with the
+  submodule. The workflow fails the build if they've drifted — re-run
+  `build/sync-bindings.sh` + `build/run-generator.sh` and commit if so.
 
 ### Steps
 
@@ -76,14 +77,18 @@ NuGet.org with `--skip-duplicate`, and creates the GitHub Release.
    - What changed in the wrapper.
    - bgfx pin: SHA + `BGFX_API_VERSION`.
    - Any caveats (RID coverage, known issues).
+3. For a release (no `-` in the version), ship the public API: move every line of
+   `src/Bgfx.Net/PublicAPI.Unshipped.txt` after `#nullable enable` into `PublicAPI.Shipped.txt`,
+   keeping it sorted, except that a `*REMOVED*` line deletes the Shipped line it names. A prerelease
+   leaves them unshipped.
 
-   Commit it to `main`, and confirm `main` is the commit you want to ship.
-3. Create and push an annotated tag:
+   Commit the changelog and API files to `main`, and confirm `main` is the commit you want to ship.
+4. Create and push an annotated tag:
    ```pwsh
    git tag -a v0.1.0 -m "v0.1.0"
    git push origin v0.1.0
    ```
-4. Watch the workflow run under Actions → **package**. It will:
+5. Watch the workflow run under Actions → **package**. It will:
    - Fail unless the version is SemVer, `CHANGELOG.md` has its section, and the tag
      is on `main`.
    - Run the `ci-pr` checks and tests.
@@ -124,16 +129,108 @@ master plus the fixes carried until they land upstream, rebased so that
 `git -C external/bgfx log upstream/master..bgfx.net` is exactly the carried set.
 A bgfx update is a release-worthy event. Procedure:
 
-1. `build/sync-bgfx-fork.sh` — rebases `bgfx.net` onto upstream master and pushes it.
+1. `build/sync-bgfx-fork.sh` — rebases `bgfx.net` onto upstream master, leaving it checked out.
    Resolve rebase conflicts there; a fix merged upstream drops out on its own.
-2. `git -C external/bgfx checkout bgfx.net` (now at the rebased head).
-3. Run `build/sync-bindings.sh` and `build/run-generator.sh`.
-4. Build natives locally and run the test suite.
-5. Commit submodule bump + regenerated bindings together.
-6. Release a new MINOR (or MAJOR if the bgfx API broke binary compat).
+2. Run `build/sync-bindings.sh` and `build/run-generator.sh`. The generator stops on a
+   new IDL attribute, a raw pointer without an entry, a changed signature or a handle
+   without a lifetime mapping, naming it; resolve it in
+   `src/Bgfx.Net.Generator/Shape/Overrides.cs`. The shim's build stops if bgfx's
+   callback table changes size.
+3. Declare the public API the bump changed; until then the build fails with RS0016 for each new or
+   changed member and RS0017 for each one gone.
+   `dotnet format analyzers src/Bgfx.Net/Bgfx.Net.csproj --diagnostics RS0016 --include-generated`
+   writes the new and changed members to `src/Bgfx.Net/PublicAPI.Unshipped.txt`, dropping the
+   unshipped lines they replace. For each RS0017 left, delete the member's line from
+   `PublicAPI.Unshipped.txt`, or, if it is in `PublicAPI.Shipped.txt`, repeat it in
+   `PublicAPI.Unshipped.txt` after `*REMOVED*`. Review its diff: a removed or changed line is a
+   breaking change.
+4. Build natives locally and run the test suite; `tests/Bgfx.Net.Tests` covers the
+   carried patches below on the Noop renderer.
+5. `build/sync-bgfx-fork.sh --push` — publishes the rebased `bgfx.net` once it builds and passes.
+6. Commit submodule bump, regenerated bindings and public API files together.
+7. Release a new MINOR (or MAJOR if the bgfx API broke binary compat).
 
 To carry a new fix: commit it on `bgfx.net`, push, bump the pointer, and open the
 upstream PR from a branch on the fork holding the same commit.
+
+The `sync-upstream` workflow, started by manual dispatch, runs `build/sync-bgfx-fork.sh` itself and
+pushes only after the native build and tests pass, so it needs a `BGFX_FORK_TOKEN` secret with push
+access to the fork's `bgfx.net` branch. It runs step 3's `dotnet format` but stops at the build on an
+RS0017, which needs the bump done by hand.
+
+### Carried patches
+
+Besides upstream fixes awaiting merge, `bgfx.net` carries the checks Bgfx.Net's safety
+rests on. They add no IDL functions; their C exports are declared in the fork-only
+`include/bgfx/c99/bgfx_net.h`, and are worth offering upstream:
+
+- `bgfx_net_read_texture` / `bgfx_net_read_buffer`: `read` with every precondition
+  checked in release builds, a capacity sized from the larger of the requested and stored
+  formats, and a completion
+  word the backend sets when the data lands (browser WebGPU from its map callback).
+- Release-build texture upload size check on `createTexture2D`, `3D` and `Cube`.
+- Release-build refusal of a frame buffer with more than
+  `BGFX_CONFIG_MAX_FRAME_BUFFER_ATTACHMENTS` attachments, and of a `getTexture` attachment
+  index past them, either of which would overrun bgfx's arrays.
+- `bgfx_net_due_frame`: the frame a read or uniform reference submitted now is due.
+- `bgfx_net_destroy_frame_buffer`: destroys a frame buffer and reports the textures whose
+  last reference it held, so the binding retires exactly those.
+- `bgfx_net_release`, so a fill callback that throws frees its block.
+- `bgfx_net_take_refusal`: why bgfx last refused a create, `init` or `bgfx_net_read_*` on the calling
+  thread, as a `BGFX_NET_REFUSAL_*` code and bgfx's message, recorded in release builds at each
+  refusal bgfx otherwise only traces in debug builds.
+- `createFrameBuffer` from a size or back buffer ratio destroys the texture it created when the frame
+  buffer is refused, instead of leaking it.
+- `update` of a dynamic index or vertex buffer that has to grow, when no index or vertex buffer is left
+  to grow into, is refused and keeps the buffer as it was, instead of indexing past bgfx's buffer table.
+- `createShader` reads a shader's uniform table before creating or growing any uniform, and refuses a
+  shader that declares a uniform bgfx can't create (no uniform handle left, or an invalid name), or whose
+  table is truncated, leaving bgfx's uniforms as they were, instead of keeping an invalid uniform that
+  reading the shader's uniforms or destroying it indexes with.
+- `createDynamicVertexBuffer` creates its vertex layout last, as `createVertexBuffer` does, so a create
+  refused for want of a handle or buffer leaves no layout behind, instead of leaking one per attempt
+  until every new layout is refused.
+- `allocTransientVertexBuffer` with a new layout when no vertex layout handle is left returns an empty buffer,
+  and `allocTransientBuffers` false, instead of a buffer whose invalid layout the renderer indexes its
+  layout table with; debug builds warn rather than assert.
+- Every view setter (`setViewRect`, `setViewScissor`, `setViewClear`, `setViewMode`, `setViewFrameBuffer`,
+  `setViewTransform`, `setViewUniform` and so `setFrameUniform`, the rest) and `resetView` and `setViewOrder`
+  take the resource API lock, as `setViewName` does, so threads setting different views don't corrupt the shared
+  uniform cache or view order, or write into a view block `frame` frees as unused.
+- `update` of a dynamic index or vertex buffer refuses a start past the buffer, whose copy size bgfx's
+  arithmetic otherwise underflows into a copy past the shared pool buffer.
+- Transient index and vertex draws, static index and vertex buffers, instance data from a vertex buffer and
+  indirect draws and dispatches are clamped to the buffer from the first index, vertex or command, instead of
+  reading past it; a transient or dynamic vertex buffer drawn with a layout of another stride is refused.
+- `setBuffer` refuses a binding offset that isn't a multiple of 256 or a range outside the buffer.
+- `createUniform`, and `createShader` before it creates anything, refuse a uniform redeclared with another type,
+  since bgfx would grow the type under callers that sized their data for the old one.
+- `bgfx_net_uniform_freq`: a uniform's frequency, so a value set at the wrong one is refused before it reaches
+  bgfx, which only asserts.
+- `updateTexture` refuses a mip, side, layer or region outside the texture, a compressed region off the block
+  grid, a texture created with data, memory short of the region and a pitch shorter than its rows, in release
+  builds, instead of copying out of range or dropping the update. A longer pitch is repacked to tight rows, which
+  the renderers that convert or swizzle an upload read whatever the pitch.
+- The texture, buffer and texture-buffer `blit`s, `clear` of a texture and `SwapChain::depth` refuse in release
+  builds what upstream only asserts: formats or flags that don't allow it, and mips, origins, offsets and pitches
+  outside the resource, or a buffer layout spanning more than 4 GiB.
+- `SwapChain::depth` holds a reference on its texture while a swap chain or `reset` uses it, so destroying the
+  texture leaves it alive until the swap chain lets go.
+- `bgfx_net_swap_chain_depth` and `bgfx_net_take_released_depth`: a swap chain's depth texture, and the one a
+  swap chain destroyed on the calling thread by letting go of its last reference, so the binding retires it.
+- When a destroyed frame buffer's index is freed, at the end of the frame it was destroyed in, every view and
+  `setDebug` still targeting it are cleared, so neither renders into a frame buffer that reuses its index.
+- `isTextureValid` refuses a width or a height past `maxTextureSize`, not only both.
+- `createDynamicVertexBuffer`, `createDynamicIndexBuffer` and `createIndirectBuffer` refuse a buffer past 4 GiB,
+  whose 32-bit size bgfx otherwise wraps into a small buffer that draws read past.
+- `setInstanceDataBuffer` from a vertex or dynamic vertex buffer refuses a stride past
+  `BGFX_CONFIG_MAX_INSTANCE_DATA_COUNT` vec4s, which Direct3D 11 and 12 otherwise turn into input elements
+  past the end of a stack array.
+- `allocTransientTexture*` refuses `BGFX_TEXTURE_READ_BACK`, a texture no view writes and a 3D depth of 0, and
+  `allocTransientFrameBuffer` validates its attachments before indexing bgfx's texture table with them and refuses a
+  transient texture from an earlier frame, in release builds. Texel updates, texture clears and `SwapChain::depth`
+  refuse a transient texture, which has memory only while the views that use it run, and `createFrameBuffer` records
+  why it refused one.
 
 ## If a release fails mid-flight
 

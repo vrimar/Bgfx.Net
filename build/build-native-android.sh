@@ -55,20 +55,14 @@ case "$RID" in
         ;;
 esac
 
-GENIE="$REPO/external/bx/tools/bin/linux/genie"
-if [ ! -x "$GENIE" ]; then
-    echo "genie not found or not executable at $GENIE" >&2
-    exit 1
-fi
-
 NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 # bx defaults to API 34; the consuming app's minimum, not this library, should set the floor.
 ANDROID_API=24
 
-echo "[build-native-android] cd $BGFX && genie $GCC_FLAG --with-android=$ANDROID_API --with-shared-lib gmake"
+echo "[build-native-android] cd $BGFX && genie --file=$REPO/build/genie.lua $GCC_FLAG --with-android=$ANDROID_API --with-shared-lib gmake"
 cd "$BGFX"
-"$GENIE" "$GCC_FLAG" --with-android="$ANDROID_API" --with-shared-lib gmake
+"$REPO/build/genie.sh" --file="$REPO/build/genie.lua" "$GCC_FLAG" --with-android="$ANDROID_API" --with-shared-lib gmake
 
 # bx's android config links the C++ runtime dynamically (-lc++_shared), leaving
 # libbgfx.so with a runtime dependency on libc++_shared.so that consumers would
@@ -121,12 +115,7 @@ if command -v patchelf >/dev/null 2>&1; then
     patchelf --set-soname libbgfx.so "$SO" || true
 fi
 
-# Symbol export check. grep without -q drains nm's output so an early SIGPIPE
-# under pipefail can't masquerade as a build failure (see build-native-unix.sh).
-if ! "$NDK_BIN/llvm-nm" -D --defined-only "$SO" 2>/dev/null | grep -E '\bbgfx_init$' >/dev/null; then
-    echo "libbgfx.so does not export bgfx_init" >&2
-    exit 1
-fi
+"$NDK_BIN/llvm-nm" -D --defined-only "$SO" | "$REPO/build/build-native-check-exports.sh" libbgfx.so
 
 while read -r align; do
     if ((align < 16384)); then

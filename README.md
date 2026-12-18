@@ -1,133 +1,81 @@
 # Bgfx.Net
 
-Cross-platform .NET bindings for [bgfx](https://github.com/bkaradzic/bgfx), a graphics
-rendering library that runs on Windows, Linux, macOS, and Android with Direct3D, Vulkan,
-OpenGL, OpenGL ES, and Metal backends.
-
-## Packages
+Cross-platform .NET bindings for [bgfx](https://github.com/bkaradzic/bgfx).
 
 | Package | Purpose |
 |---|---|
-| `Bgfx.Net` | Managed bindings + native `bgfx` shared library for all supported RIDs |
-| `Bgfx.Net.Tools` | MSBuild integration that runs `shaderc` / `texturec` / `geometryc` at build time. Marked `developmentDependency`, so it doesn't propagate into consumer output. |
+| `Bgfx.Net` | Managed API plus the native bgfx library for every supported RID |
+| `Bgfx.Net.Tools` | Compiles shaders at build time; ships `shaderc`, `texturec` and `geometryc` |
+
+## What Bgfx.Net adds to bgfx
+
+- **No `unsafe`**: the API is generated from `bgfx.idl`. No public member takes a pointer, uploads take spans, and strings marshal as UTF-8.
+- **Checked handles**: every handle carries a generation, so a destroyed or forged handle throws instead of reaching bgfx.
+- **Checked arguments**: view ids, stages, streams and palette indices are checked against `Caps.Limits`, and every refusal throws `BgfxRefusedException` with its reason, in release builds too.
+- **`HostBuffer`**: native memory bgfx can keep using for reads, `SetUniformRef` and referencing uploads, locked while bgfx holds it.
+- **Thread checks**: calls bgfx allows only on the API thread throw on other threads, and `Frame` throws while the calling thread holds an encoder.
+- **Callbacks**: a native shim owns bgfx's callback table, `Frame` rethrows exceptions from your callbacks, and a lost device throws `BgfxDeviceLostException`.
+- **No allocation after `Init`**: `Init` sizes every pool from `Caps.Limits` and `BgfxNetLimits`.
+- **A patched bgfx**: a fork checks in release builds what upstream bgfx only asserts. See [carried patches](RELEASING.md#carried-patches).
+- **Prebuilt natives** for desktop, Android, iOS (NativeAOT) and browser WebGPU in one package.
+- **MSBuild shader compilation**: `BgfxShader` items compile incrementally, including DXBC on a linux-x64 host through Wine.
 
 ## Supported platforms
 
 | Platform | RIDs | Renderers | Minimum |
 |---|---|---|---|
-| Windows | `win-x64`, `win-arm64` | Direct3D 12, Direct3D 11, Vulkan, OpenGL, WebGPU | Windows 10 |
-| Linux | `linux-x64`, `linux-arm64` | Vulkan, OpenGL, WebGPU, Direct3D 12 (WSL) | glibc 2.35 |
-| macOS | `osx-x64`, `osx-arm64` | Metal, Vulkan (needs MoltenVK), WebGPU | macOS 11 |
-| Android | `android-arm64`, `android-x64` | Vulkan, OpenGL ES | API 24 (Android 7.0) |
-| iOS | `ios-arm64`, `iossimulator-arm64` | Metal | iOS 16, NativeAOT |
-| Browser | `browser-wasm` | WebGPU | A browser with WebGPU |
+| Windows | `win-x64`, `win-arm64` | D3D12, D3D11, Vulkan, OpenGL, WebGPU | Windows 10 |
+| Linux | `linux-x64`, `linux-arm64` | Vulkan, OpenGL, WebGPU, D3D12 (WSL) | glibc 2.35 |
+| macOS | `osx-x64`, `osx-arm64` | Metal, Vulkan (MoltenVK), WebGPU | macOS 11 |
+| Android | `android-arm64`, `android-x64` | Vulkan, OpenGL ES | API 24 |
+| iOS | `ios-arm64`, `iossimulator-arm64` | Metal | iOS 16 |
+| Browser | `browser-wasm` | WebGPU | WebGPU support |
 
-On Android the native `libbgfx.so` is shipped under `runtimes/android-arm64/native`
-and `runtimes/android-x64/native`; a `net*-android` app that references the package
-gets it bundled into the APK automatically. Two consumer-side notes:
-
-- The app's effective Android `<RuntimeIdentifiers>` must include the ABIs you want
-  bundled — Release builds often resolve only `android-arm64`, so add `android-x64`
-  if you also need the x86_64 emulator.
-- Supply bgfx the native window: set `Init.SwapChain.Nwh` to the `ANativeWindow*`
-  obtained from the Java `Surface` via JNI/NDK before `Init`.
-
-On iOS bgfx ships as a static library that the app links directly, which only NativeAOT can
-call: set `PublishAot` and publish the app, or pass `-p:_IsPublishing=true` to a simulator
-build. Any other build warns with `BGFXNET002` and throws `DllNotFoundException` on the first
-bgfx call. Set `Init.SwapChain.Nwh` to a `CAMetalLayer`'s handle before `Init`.
-
-In the browser the WebGPU renderer cannot wait on its own adapter and device requests, so the
-page resolves a `GPUDevice` before the .NET runtime starts and stores it in
-`Module.preinitializedWebGPUDevice`. Set `Init.PlatformData.Context` to
-`Bgfx.ImportPageWebGpuDevice()` before `Init`. The page chooses the device's features and limits
-and handles `device.lost`; bgfx installs no callbacks on a device it was handed.
+- **Android**: set `Init.SwapChain.Nwh` to the `ANativeWindow*`. The APK bundles only the ABIs in the app's `RuntimeIdentifiers`.
+- **iOS**: NativeAOT only. Publish with `PublishAot`, or pass `-p:_IsPublishing=true` to a simulator build; other builds warn `BGFXNET002`. Set `Nwh` to a `CAMetalLayer`.
+- **Browser**: the page resolves a `GPUDevice` into `Module.preinitializedWebGPUDevice`. Set `Init.PlatformData.Context = Bgfx.ImportPageWebGpuDevice()`. Callbacks are not supported.
 
 ## Quick start
 
-The bindings mirror the bgfx C API, so entry points take pointers and the calling
-code is `unsafe`.
-
 ```csharp
-using Bgfx.Net;
+using BgfxNet;
 
-var init = default(Init);
-Bgfx.InitCtor(&init);
-init.Type = RendererType.Vulkan;
-init.SwapChain.Nwh = nativeWindowHandle;
-init.SwapChain.Width = 1280;
-init.SwapChain.Height = 720;
-init.Reset = (uint)ResetFlags.Vsync;
-
-if (!Bgfx.Init(&init))
+Bgfx.Init(new Init
 {
-    throw new InvalidOperationException("bgfx_init failed");
-}
-
-Bgfx.SetViewClear(0, (ushort)(ClearFlags.Color | ClearFlags.Depth), 0x303080ff, 1.0f, 0);
-Bgfx.SetViewRect(0, 0, 0, 1280, 720, 0.0f, 1.0f);
+    Type = RendererType.Vulkan,
+    Reset = ResetFlags.Vsync,
+    SwapChain = { Nwh = nativeWindowHandle, Width = 1280, Height = 720 },
+});
+Bgfx.SetViewClear(0, ClearFlags.Color | ClearFlags.Depth, 0x303080ff, 1.0f, 0);
+Bgfx.SetViewRect(0, 0, 0, 1280, 720);
 
 while (running)
 {
     Bgfx.Touch(0);
-    Bgfx.Frame(0);
+    Bgfx.Frame();
 }
 
 Bgfx.Shutdown();
 ```
 
-See [samples/Bgfx.Net.Sdl2Sample](samples/Bgfx.Net.Sdl2Sample) for a runnable version
-that obtains `nativeWindowHandle` from SDL2.
+[samples/Bgfx.Net.Sdl2Sample](samples/Bgfx.Net.Sdl2Sample) runs this with an SDL2 window.
 
-## Cloning
+Each release is built against one bgfx commit, which `BgfxBuildInfo.Revision` reports at runtime. Using a different native bgfx library is unsupported.
 
-This repository uses git submodules for `bgfx`, `bx`, and `bimg`. `bgfx` points at
-the `bgfx.net` branch of the `vrimar/bgfx` fork, which is upstream master plus the
-fixes carried until they land upstream (see [RELEASING.md](RELEASING.md)):
+## Building
 
-```sh
-git clone --recurse-submodules https://github.com/$USER/Bgfx.Net.git
-# or, after a normal clone:
-git submodule update --init --recursive
-# or use the helper:
-./build/bootstrap.sh
-```
-
-## Building locally
-
-Prerequisites: .NET SDK 11, plus a C++ toolchain for your platform
-(MSVC on Windows, gcc/clang on Linux, Xcode CLT on macOS). On Windows the native
-build still uses PowerShell (`build-native-win.ps1`). To cross-build the Android
-native lib, install an NDK and run `build-native-android.sh android-arm64`
-(or `android-x64`) with `ANDROID_NDK_ROOT` set.
+Requires the .NET SDK 11 and a C++ toolchain (MSVC, gcc/clang or the Xcode command line tools). On Windows the build also needs Git Bash's `bash` on `PATH`.
 
 ```sh
-./build/bootstrap.sh             # init submodules, fetch genie
-./build/build-native-unix.sh     # or build-native-win.ps1 on Windows
-./build/sync-bindings.sh         # copies bgfx.cs into src/Bgfx.Net/Generated/
-./build/run-generator.sh         # produces bgfx.g.cs
+./build/bootstrap.sh                   # submodules; bgfx is the vrimar/bgfx fork
+./build/build-native-unix.sh linux-x64 # build-native-win.ps1 on Windows, build-native-android.sh for Android
+./build/sync-bindings.sh               # bgfx.idl -> Generated/bgfx.idl.json
+./build/run-generator.sh               # emits Generated/*.g.cs
 dotnet build Bgfx.Net.sln
 ```
 
-## Caveats
-
-- **Shaders on Linux/macOS**: `shaderc` can produce GLSL/ESSL/Metal/SPIR-V on all
-  platforms. DXBC also builds on a linux-x64 host with `wine` on `PATH`: shaderc runs
-  Microsoft's `d3dcompiler_47.dll`, which `Bgfx.Net.Tools` ships beside it, under Wine.
-  Set `WINEDLLOVERRIDES=d3dcompiler_47=n` when invoking shaderc yourself, or Wine 11.10+
-  substitutes its own compiler. DXIL (via `dxc`) and DXBC on macOS or a linux-arm64 host
-  still need additional tooling.
-- **Threading**: bgfx uses an API thread + render thread model selected at `Init`.
-  See bgfx's docs for the threading contract.
-- **Pinned to a specific bgfx revision**: The `Bgfx.Net` assembly is built against
-  exactly one bgfx commit. Read the pin at runtime via `Bgfx.Net.BgfxBuildInfo.ApiVersion`
-  and `.Revision` (also embedded as `BgfxApiVersion` / `BgfxRevision` assembly
-  metadata). The package version itself is independent wrapper SemVer, not the bgfx
-  revision — see [RELEASING.md](RELEASING.md). Mixing the assembly with a different
-  `bgfx.dll` at runtime is unsupported.
+[RELEASING.md](RELEASING.md) covers versioning and bumping bgfx.
 
 ## License
 
-BSD-2-Clause. See [LICENSE](LICENSE) for our code and
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream and 3rdparty
-attributions.
+BSD-2-Clause: [LICENSE](LICENSE). Third-party attributions: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

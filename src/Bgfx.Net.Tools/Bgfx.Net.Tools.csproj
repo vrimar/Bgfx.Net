@@ -16,6 +16,7 @@
     <NoWarn>$(NoWarn);NU5128</NoWarn>
 
     <ToolsArtifactsDir Condition="'$(ToolsArtifactsDir)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\tools\</ToolsArtifactsDir>
+    <BgfxDir>$(MSBuildThisFileDirectory)..\..\external\bgfx\</BgfxDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -53,7 +54,7 @@
     <None Include="$(ToolsArtifactsDir)osx-arm64\geometryc"      Pack="true" PackagePath="tools\osx-arm64\geometryc"      Condition="Exists('$(ToolsArtifactsDir)osx-arm64\geometryc')" />
 
     <!-- RID-agnostic shader headers — consumer .sc files include these via $(BgfxShaderIncludePath). -->
-    <None Include="$(ToolsArtifactsDir)include\*.sh" Pack="true" PackagePath="build\shaders\include\" />
+    <None Include="$(BgfxDir)src\bgfx_shader.sh;$(BgfxDir)src\bgfx_compute.sh;$(BgfxDir)examples\common\common.sh;$(BgfxDir)examples\common\shaderlib.sh" Pack="true" PackagePath="build\shaders\include\" />
   </ItemGroup>
 
 </Project>

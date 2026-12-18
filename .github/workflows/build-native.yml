@@ -10,7 +10,11 @@ on:
       - 'external/**'
       - 'build/build-native-*.sh'
       - 'build/build-native-*.ps1'
+      - 'build/genie.lua'
+      - 'build/genie.sh'
+      - 'build/native-fingerprint.sh'
       - 'src/Bgfx.Net/Native/**'
+      - 'src/Bgfx.Net/Extensions/BrowserWebGpu.cs'
       - '.github/workflows/build-native.yml'
 
 permissions:
@@ -19,7 +23,7 @@ permissions:
 
 concurrency:
   group: build-native-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.workflow == 'build-native' }}
 
 jobs:
   build:
@@ -41,12 +45,10 @@ jobs:
             # The binaries inherit this runner's glibc floor; bx's prebuilt genie needs 2.38, so genie builds from source.
             runner: ubuntu-22.04
             script: bash build/build-native-unix.sh linux-x64
-            apt: 'libgl1-mesa-dev libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev'
             reuse: true
           - rid: linux-arm64
             runner: ubuntu-22.04-arm
             script: bash build/build-native-unix.sh linux-arm64
-            apt: 'libgl1-mesa-dev libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev'
             reuse: true
           # macos-15 for Xcode 16 (AppleClang 16): the updated bgfx/Dawn Tint uses
           # an overloaded{} std::visit CTAD that AppleClang 15.4 (macos-14) rejects.
@@ -70,11 +72,9 @@ jobs:
           - rid: android-arm64
             runner: ubuntu-24.04
             script: bash build/build-native-android.sh android-arm64
-            apt: 'patchelf'
           - rid: android-x64
             runner: ubuntu-24.04
             script: bash build/build-native-android.sh android-x64
-            apt: 'patchelf'
           - rid: browser-wasm
             runner: ubuntu-24.04
             script: bash build/build-native-wasm.sh
@@ -86,73 +86,38 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Fingerprint the native inputs
-        id: fingerprint
-        if: matrix.reuse
-        shell: bash
-        run: |
-          inputs="$RUNNER_TEMP/native-inputs.txt"
-          {
-            git ls-tree -r HEAD -- external build/build-native-* .github/workflows/build-native.yml
-            case "$RUNNER_OS" in
-              Windows)
-                vs=$(cygpath -u "$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath | tr -d '\r')")
-                tr -d '\r' < "$vs/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
-                ls -d "/c/Program Files (x86)/Windows Kits/10/Include"/10.* | sort -V | tail -n 1
-                ;;
-              Linux)
-                gcc --version | sed -n 1p
-                ld --version | sed -n 1p
-                ldd --version | sed -n 1p
-                ;;
-              macOS)
-                xcodebuild -version
-                xcrun --show-sdk-version
-                ;;
-            esac
-          } > "$inputs"
-          cat "$inputs"
-          hash=$(git hash-object "$inputs")
-          echo "name=bgfx-native-${{ matrix.rid }}-$hash" >> "$GITHUB_OUTPUT"
-
       - name: Find an earlier build of the same inputs
         id: earlier
         if: matrix.reuse
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.fingerprint.outputs.name }}
-          RID: ${{ matrix.rid }}
-        # Fork PR runs upload artifacts into this repo too; only the repo's own runs are trusted.
-        run: |
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
-            [.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
-            | first | .workflow_run.id // empty')
-          echo "run-id=$run" >> "$GITHUB_OUTPUT"
-          if [ -n "$run" ]; then
-            echo "::notice::$RID reuses $NAME from run $run"
-          fi
+        run: bash build/find-native-build.sh ${{ matrix.rid }}
 
       - name: Download the earlier build
         if: steps.earlier.outputs.run-id
         uses: actions/download-artifact@v8
         with:
-          name: ${{ steps.fingerprint.outputs.name }}
+          name: ${{ steps.earlier.outputs.name }}
           run-id: ${{ steps.earlier.outputs.run-id }}
           github-token: ${{ github.token }}
           path: artifacts/
 
       - name: Install Linux build dependencies
-        if: matrix.apt && !steps.earlier.outputs.run-id
+        if: startsWith(matrix.rid, 'linux-') && !steps.earlier.outputs.run-id
+        run: bash build/build-native-linux-deps.sh
+
+      - name: Install patchelf
+        if: startsWith(matrix.rid, 'android')
         run: |
           sudo apt-get update
-          sudo apt-get install -y ${{ matrix.apt }}
+          sudo apt-get install -y patchelf
 
       - name: Set up MSVC (Windows)
         if: startsWith(matrix.rid, 'win-') && !steps.earlier.outputs.run-id
         uses: microsoft/setup-msbuild@v3
 
-      - name: Pin Android NDK
+      - name: Use the runner's latest Android NDK
         if: startsWith(matrix.rid, 'android')
         run: echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
 
@@ -176,7 +141,7 @@ jobs:
         if: matrix.reuse && !steps.earlier.outputs.run-id
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.fingerprint.outputs.name }}
+          name: ${{ steps.earlier.outputs.name }}
           path: |
             artifacts/native/${{ matrix.rid }}/
             artifacts/tools/${{ matrix.rid }}/

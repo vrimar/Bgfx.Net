@@ -19,38 +19,15 @@ BGFX="$REPO/external/bgfx"
 
 # Map RID to genie's --gcc flag, make config, build subdir, and platform name.
 case "$RID" in
-    linux-x64)
-        GENIE="$REPO/external/bx/tools/bin/linux/genie"
-        # The bundled x86_64 genie may have been linked against a newer glibc
-        # than the host (e.g. Ubuntu 22.04 ships glibc 2.35; the upstream
-        # binary at time of writing needs 2.38). If it can't even start, fall
-        # back to building genie from source — same mechanism as linux-arm64.
-        if [ ! -x "$GENIE" ] || ! "$GENIE" >/dev/null 2>&1; then
-            GENIE="$REPO/external/genie/bin/linux/genie"
-            BUILD_GENIE_FROM_SOURCE=1
-        fi
+    linux-x64|linux-arm64)
         GCC_FLAG="--gcc=linux-gcc"
         PROJ_DIR=".build/projects/gmake-linux-gcc"
         CONFIG="release64"
         BIN_DIR=".build/linux64_gcc/bin"
         SUFFIX="Release"
         LIB_EXT="so"
-        ;;
-    linux-arm64)
-        # bx ships only an x86_64 genie binary, so on arm64 hosts we build genie
-        # from source (external/genie). The native arm64 binary is then used by
-        # bgfx's gmake action; bgfx itself builds natively as arm64 via gcc.
-        GENIE="$REPO/external/genie/bin/linux/genie"
-        GCC_FLAG="--gcc=linux-gcc"
-        PROJ_DIR=".build/projects/gmake-linux-gcc"
-        CONFIG="release64"
-        BIN_DIR=".build/linux64_gcc/bin"
-        SUFFIX="Release"
-        LIB_EXT="so"
-        BUILD_GENIE_FROM_SOURCE=1
         ;;
     osx-arm64)
-        GENIE="$REPO/external/bx/tools/bin/darwin/genie"
         GCC_FLAG="--gcc=osx-arm64"
         PROJ_DIR=".build/projects/gmake-osx-arm64"
         CONFIG="release"
@@ -59,7 +36,6 @@ case "$RID" in
         LIB_EXT="dylib"
         ;;
     osx-x64)
-        GENIE="$REPO/external/bx/tools/bin/darwin/genie"
         GCC_FLAG="--gcc=osx-x64"
         PROJ_DIR=".build/projects/gmake-osx-x64"
         CONFIG="release"
@@ -79,33 +55,11 @@ case "$RID" in
         ;;
 esac
 
-if [ "${BUILD_GENIE_FROM_SOURCE:-0}" = "1" ] && [ ! -x "$GENIE" ]; then
-    GENIE_SRC="$REPO/external/genie"
-    if [ ! -d "$GENIE_SRC" ]; then
-        echo "external/genie submodule missing — run 'git submodule update --init'" >&2
-        exit 1
-    fi
-    # GENie's checked-in gmake.linux makefile hardcodes -m64 (an x86-only
-    # flag), which native arm64 gcc rejects. Strip it before building so the
-    # same source tree works on any 64-bit Linux host arch.
-    HOST_ARCH="$(uname -m)"
-    if [ "$HOST_ARCH" = "aarch64" ] || [ "$HOST_ARCH" = "arm64" ]; then
-        sed -i 's/ -m64//g' "$GENIE_SRC/build/gmake.linux/genie.make"
-    fi
-    echo "[build-native-unix] building genie from source ($GENIE_SRC)"
-    make -C "$GENIE_SRC" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
-fi
-
-if [ ! -x "$GENIE" ]; then
-    echo "genie not found or not executable at $GENIE" >&2
-    exit 1
-fi
-
 NPROC="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.physicalcpu 2>/dev/null || echo 4)"
 
-echo "[build-native-unix] cd $BGFX && genie $GCC_FLAG ${GENIE_EXTRA:-} --with-shared-lib --with-tools gmake"
+echo "[build-native-unix] cd $BGFX && genie --file=$REPO/build/genie.lua $GCC_FLAG ${GENIE_EXTRA:-} --with-shared-lib --with-tools gmake"
 cd "$BGFX"
-"$GENIE" "$GCC_FLAG" ${GENIE_EXTRA:-} --with-shared-lib --with-tools gmake
+"$REPO/build/genie.sh" --file="$REPO/build/genie.lua" "$GCC_FLAG" ${GENIE_EXTRA:-} --with-shared-lib --with-tools gmake
 
 if [ "$RID" = "linux-arm64" ]; then
     # bx applies x86-only flags to every linux-gcc build, and aarch64 gcc rejects them.
@@ -153,14 +107,6 @@ if [ "$RID" = "linux-x64" ]; then
     cp -f "$BGFX/tools/bin/windows/d3dcompiler_47.dll" "$TOOLS_OUT/windows/"
 fi
 
-# Stage RID-agnostic shader headers so consumer .sc files can #include them.
-INCLUDE_OUT="$REPO/artifacts/tools/include"
-mkdir -p "$INCLUDE_OUT"
-cp -f "$BGFX/src/bgfx_shader.sh"             "$INCLUDE_OUT/"
-cp -f "$BGFX/src/bgfx_compute.sh"            "$INCLUDE_OUT/"
-cp -f "$BGFX/examples/common/common.sh"      "$INCLUDE_OUT/"
-cp -f "$BGFX/examples/common/shaderlib.sh"   "$INCLUDE_OUT/"
-
 # Strip and produce separate .dbg files for the shared lib.
 if [ "$LIB_EXT" = "so" ]; then
     SO="$NATIVE_OUT/libbgfx.so"
@@ -179,20 +125,10 @@ elif [ "$LIB_EXT" = "dylib" ]; then
     strip -S "$DY" || true
 fi
 
-# Symbol export check.
-# Note: grep -q exits on first match and sends SIGPIPE to nm; under pipefail
-# nm's 141 then dominates the pipeline and falsely fails this check. Letting
-# grep drain the input (no -q, discard stdout) avoids the SIGPIPE race.
 if [ "$LIB_EXT" = "so" ]; then
-    if ! nm -D --defined-only "$NATIVE_OUT/libbgfx.so" 2>/dev/null | grep -E '\bbgfx_init$' >/dev/null; then
-        echo "libbgfx.so does not export bgfx_init" >&2
-        exit 1
-    fi
-elif [ "$LIB_EXT" = "dylib" ]; then
-    if ! nm -gU "$NATIVE_OUT/libbgfx.dylib" 2>/dev/null | grep -E '_bgfx_init$' >/dev/null; then
-        echo "libbgfx.dylib does not export bgfx_init" >&2
-        exit 1
-    fi
+    nm -D --defined-only "$NATIVE_OUT/libbgfx.so" | "$REPO/build/build-native-check-exports.sh" libbgfx.so
+else
+    nm -gU "$NATIVE_OUT/libbgfx.dylib" | "$REPO/build/build-native-check-exports.sh" libbgfx.dylib
 fi
 
 echo "[build-native-unix] symbol check OK — $RID artifacts staged."

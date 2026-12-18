@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ci-pr-${{ github.workflow }}-${{ github.ref }}
@@ -36,8 +37,8 @@ jobs:
 
       - name: Verify generated files and bgfx pin are in sync with submodule
         run: |
-          paths='src/Bgfx.Net/Generated/bgfx.g.cs src/Bgfx.Net/Generated/bgfx.raw.cs src/Bgfx.Net/Generated/BgfxBuildInfo.g.cs src/Bgfx.Net/AssemblyInfo.cs'
-          if ! git diff --exit-code -- $paths; then
+          paths='src/Bgfx.Net/Generated src/Bgfx.Net/Native/bgfx_net_layout.g.h'
+          if ! git diff --exit-code -- $paths || [ -n "$(git status --porcelain -- $paths)" ]; then
             echo "::error::Generated bindings or bgfx pin out of sync with submodule. Run sync-bindings.sh + run-generator.sh locally and commit."
             git --no-pager diff -- $paths | head -100
             exit 1
@@ -52,5 +53,31 @@ jobs:
       - name: Run generator tests
         run: dotnet test tests/Bgfx.Net.Generator.Tests/Bgfx.Net.Generator.Tests.csproj -c Release --no-build
 
-      - name: Run smoke tests (no native lib loaded)
-        run: dotnet test tests/Bgfx.Net.Tests/Bgfx.Net.Tests.csproj -c Release --no-build
+      - name: Publish and run the NativeAOT sample
+        run: |
+          dotnet publish tests/Bgfx.Net.AotSample -c Release -r linux-x64 -o "$RUNNER_TEMP/aot-sample"
+          "$RUNNER_TEMP/aot-sample/Bgfx.Net.AotSample"
+
+      - name: Find a Release linux-x64 native build of these inputs
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash build/find-native-build.sh linux-x64
+
+      - name: Download it
+        if: steps.native.outputs.run-id
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.native.outputs.name }}
+          run-id: ${{ steps.native.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: artifacts/
+
+      - name: Or build it
+        if: ${{ !steps.native.outputs.run-id }}
+        run: |
+          bash build/build-native-linux-deps.sh
+          bash build/build-native-unix.sh linux-x64
+
+      - name: Run Bgfx.Net tests on the Noop renderer
+        run: dotnet test tests/Bgfx.Net.Tests/Bgfx.Net.Tests.csproj -c Release
