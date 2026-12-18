@@ -193,10 +193,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The iOS workload accepts only the Xcode version it was built against.
-      - name: Select Xcode 27.2
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app
-
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
@@ -204,6 +200,18 @@ jobs:
 
       - name: Install the iOS workload
         run: dotnet workload install ios
+
+      # The iOS workload accepts only the Xcode version it was built against, which moves when the workload does.
+      - name: Select the Xcode the iOS workload was built against
+        run: |
+          props="$(ls -d "${DOTNET_ROOT:-$HOME/.dotnet}"/packs/Microsoft.iOS.Sdk.*/*/targets/Microsoft.iOS.Sdk.Versions.props | sort -V | tail -1)"
+          xcode="$(sed -n 's:.*<RecommendedXcodeVersion>\(.*\)</RecommendedXcodeVersion>.*:\1:p' "$props")"
+          if [ -z "$xcode" ] || [ ! -d "/Applications/Xcode_$xcode.app" ]; then
+            echo "::error::The iOS workload in $props wants Xcode '$xcode', which this runner image lacks."
+            exit 1
+          fi
+          sudo xcode-select -s "/Applications/Xcode_$xcode.app"
+          xcodebuild -version
 
       - name: Download nupkgs
         uses: actions/download-artifact@v8
